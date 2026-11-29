@@ -3,451 +3,81 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Jungle Bunny Runner</title>
+<title>Jungle Runner Test</title>
 <style>
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: #0b1a10; color: #fff; font-family: Arial, sans-serif;
-    display: flex; flex-direction: column; align-items: center;
-    padding: 10px; min-height: 100vh; user-select: none; -webkit-user-select: none;
-  }
-  canvas {
-    border: 2px solid #4CAF50; width: 100%; max-width: 800px;
-    height: auto; display: block; touch-action: none; border-radius: 6px;
-  }
-  p { margin: 6px; text-align: center; }
-  button { padding: 8px 16px; font-size: 16px; cursor: pointer; margin: 4px; }
-  #errbox {
-    display: none; width: 100%; max-width: 800px; white-space: pre-wrap;
-    background: #000; color: #ff6b6b; padding: 8px; border-radius: 6px;
-    font-family: monospace; font-size: 13px; margin-top: 8px;
-  }
+  body { margin: 0; background: #0b1a10; color: #fff; font-family: Arial, sans-serif; text-align: center; }
+  canvas { width: 100%; max-width: 800px; background: #87ceeb; display: block; margin: 0 auto; }
+  button { padding: 14px 24px; font-size: 18px; margin: 10px 6px; border: none; border-radius: 8px; background: #f4c20d; font-weight: bold; }
+  #err { color: #ff6b6b; background: #000; text-align: left; white-space: pre-wrap; font-family: monospace; font-size: 13px; padding: 6px; display: none; }
 </style>
 </head>
 <body>
-<h2>🐰 Jungle Bunny Runner</h2>
-<p>Score: <span id="score">0</span> | 🪙 <span id="coins">0</span> | Best: <span id="best">0</span></p>
+<h3>Score: <span id="score">0</span></h3>
 <canvas id="game" width="800" height="300"></canvas>
-<p>Space / ↑ / swipe up = jump | ↓ / swipe down = jhuko (duck) | P = pause</p>
-<button id="pauseBtn">Pause</button>
-<button id="restart" style="display:none">Restart</button>
-<div id="errbox"></div>
+<div>
+  <button id="jumpBtn">⬆ Jump</button>
+  <button id="duckBtn">⬇ Duck</button>
+</div>
+<div id="err"></div>
 
 <script>
-// ====== Debug: koi error aaye to screen par dikhega ======
 window.onerror = function (msg, src, line) {
-  const box = document.getElementById("errbox");
-  box.style.display = "block";
-  box.textContent += "ERROR: " + msg + "\nLine: " + line + "\n\n";
+  const e = document.getElementById("err");
+  e.style.display = "block";
+  e.textContent += "ERROR: " + msg + " (line " + line + ")\n";
 };
-</script>
 
-<script>
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
-const W = canvas.width, H = canvas.height;
-const GROUND = H - 40;
-
-// ====== Settings: yahan change karke game ka feel badlo ======
-const GRAVITY = 0.7;       // zyada = jump jaldi neeche aayega
-const JUMP_POWER = -13;    // zyada = jump unchi hogi
-const MAX_JUMPS = 2;       // 1 = normal jump, 2 = double jump
-const START_SPEED = 320;   // pixels per second
-const MAX_SPEED = 800;
-const DUCK_TIME = 0.6;     // swipe down ke baad kitni der jhukna hai (seconds)
-
 const scoreEl = document.getElementById("score");
-const coinsEl = document.getElementById("coins");
-const bestEl = document.getElementById("best");
-const restartBtn = document.getElementById("restart");
-const pauseBtn = document.getElementById("pauseBtn");
 
-let best = Number(localStorage.getItem("bunnyBest") || 0);
-bestEl.textContent = best;
-
-let player, obstacles, coins, speed, distScore, coinCount;
-let spawnDistance, nextGap, worldX;
-let state = "playing";   // "playing" | "paused" | "over"
-let lastTime = 0, rafId = null, keyDown = false;
-
-function init() {
-  cancelAnimationFrame(rafId);
-  player = { x: 80, y: GROUND - 40, w: 40, h: 40, vy: 0, jumps: 0, duckTimer: 0, onGround: true };
-  obstacles = [];
-  coins = [];
-  speed = START_SPEED;
-  distScore = 0;
-  coinCount = 0;
-  spawnDistance = 0;
-  nextGap = speed * 1.2;
-  worldX = 0;
-  state = "playing";
-  restartBtn.style.display = "none";
-  pauseBtn.textContent = "Pause";
-  pauseBtn.disabled = false;
-  updateHUD();
-  lastTime = performance.now();
-  rafId = requestAnimationFrame(loop);
-}
-
-function updateHUD() {
-  scoreEl.textContent = Math.floor(distScore + coinCount * 5);
-  coinsEl.textContent = coinCount;
-}
+let y = 220, vy = 0, onGround = true, ducking = false, score = 0;
+let obstacles = [{ x: 800, w: 30, h: 50 }];
 
 function jump() {
-  if (state !== "playing") return;
-  if (player.jumps < MAX_JUMPS) {
-    player.h = 40;
-    player.y = GROUND - 40;
-    player.vy = JUMP_POWER;
-    player.jumps++;
-    player.onGround = false;
-    player.duckTimer = 0;
+  if (onGround) { vy = -14; onGround = false; }
+}
+
+function loop() {
+  // Physics
+  vy += 0.8;
+  y += vy;
+  if (y >= 220) { y = 220; vy = 0; onGround = true; }
+
+  // Obstacles
+  for (const o of obstacles) o.x -= 5;
+  if (obstacles[0].x < -40) {
+    obstacles.shift();
+    obstacles.push({ x: 800 + Math.random() * 300, w: 30, h: 50 });
   }
-}
 
-function duck() {
-  if (state !== "playing") return;
-  player.duckTimer = DUCK_TIME;
-}
-
-function spawnObstacle() {
-  if (Math.random() < 0.35) {
-    // Jhuki hui dal: jhuk kar nikalna padega
-    obstacles.push({ type: "branch", x: W, y: GROUND - 64, w: 60, h: 30 });
+  // Collision
+  const o = obstacles[0];
+  if (o.x < 110 && o.x + o.w > 70 && y + 40 > 300 - o.h) {
+    score = 0;
   } else {
-    // Pathar: jump karke paar karna hai
-    const w = 28 + Math.random() * 16;
-    const h = 26 + Math.random() * 20;
-    obstacles.push({ type: "rock", x: W, y: GROUND - h, w, h });
+    score++;
   }
-}
+  scoreEl.textContent = Math.floor(score / 10);
 
-function spawnCoins() {
-  const rowY = GROUND - 80 - Math.random() * 30;
-  for (let i = 0; i < 3; i++) {
-    coins.push({ x: W + 30 + i * 32, y: rowY, r: 9 });
-  }
-}
-
-function update(dt) {
-  const move = speed * dt;
-  const step = dt * 60;
-  speed = Math.min(MAX_SPEED, speed + 6 * dt);
-  distScore += 10 * dt;
-  worldX += move;
-  if (player.duckTimer > 0) player.duckTimer -= dt;
-
-  // Player physics
-  const wantDuck = player.duckTimer > 0 || keyDown;
-  if (player.onGround) {
-    player.h = wantDuck ? 22 : 40;
-    player.y = GROUND - player.h;
-    player.vy = 0;
-    player.jumps = 0;
-  } else if (wantDuck) {
-    player.vy += 1.2 * step;   // hawa mein swipe down = jaldi neeche
-  }
-  player.vy += GRAVITY * step;
-  player.y += player.vy * step;
-  if (player.y + player.h >= GROUND) {
-    player.y = GROUND - player.h;
-    player.vy = 0;
-    player.onGround = true;
-    player.jumps = 0;
-  } else {
-    player.onGround = false;
-  }
-
-  // Obstacles aur coins distance par spawn hote hain
-  spawnDistance += move;
-  if (spawnDistance >= nextGap) {
-    spawnObstacle();
-    if (Math.random() < 0.6) spawnCoins();
-    spawnDistance = 0;
-    nextGap = speed * (1.1 + Math.random() * 0.8);
-  }
-
-  for (const o of obstacles) o.x -= move;
-  for (const c of coins) c.x -= move;
-  obstacles = obstacles.filter(o => o.x + o.w > 0);
-  coins = coins.filter(c => c.x > -20);
-
-  // Coin collect
-  const pcx = player.x + player.w / 2, pcy = player.y + player.h / 2;
-  for (const c of coins) {
-    if (!c.taken && Math.hypot(c.x - pcx, c.y - pcy) < c.r + 16) {
-      c.taken = true;
-      coinCount++;
-    }
-  }
-  coins = coins.filter(c => !c.taken);
-
-  // Collision (fair hitbox)
-  const px = player.x + 8, pw = player.w - 16;
-  const py = player.y + 4, ph = player.h - 4;
-  for (const o of obstacles) {
-    if (px < o.x + o.w && px + pw > o.x && py < o.y + o.h && py + ph > o.y) {
-      endGame();
-      return;
-    }
-  }
-
-  updateHUD();
-}
-
-// ====== Drawing ======
-function drawJungle() {
-  const g = ctx.createLinearGradient(0, 0, 0, GROUND);
-  g.addColorStop(0, "#0d3b24");
-  g.addColorStop(1, "#2e8b57");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-
-  drawTreeLayer(worldX * 0.2, 150, "#0f4d2a", 120);
-  drawTreeLayer(worldX * 0.45, 100, "#14603a", 85);
-
-  // Zameen
-  ctx.fillStyle = "#5a3e1f";
-  ctx.fillRect(0, GROUND, W, H - GROUND);
+  // Draw
+  ctx.clearRect(0, 0, 800, 300);
   ctx.fillStyle = "#3a7d2c";
-  ctx.fillRect(0, GROUND, W, 8);
-  ctx.fillStyle = "#4a2f15";
-  for (let x = -(worldX % 60); x < W; x += 60) {
-    ctx.fillRect(x, GROUND + 18, 14, 4);
-  }
+  ctx.fillRect(0, 260, 800, 40);
+  ctx.fillStyle = "#c0392b";
+  ctx.fillRect(70, y, 40, ducking ? 20 : 40);
+  ctx.fillStyle = "#6b7d2f";
+  for (const ob of obstacles) ctx.fillRect(ob.x, 300 - ob.h, ob.w, ob.h);
+
+  requestAnimationFrame(loop);
 }
 
-function drawTreeLayer(offset, baseH, color, spacing) {
-  ctx.fillStyle = color;
-  const first = Math.floor(offset / spacing);
-  for (let k = first; k < first + 15; k++) {
-    const x = k * spacing - offset;
-    if (x > W) break;
-    const h = baseH + ((Math.abs(k) * 37) % 5) * 12;
-    ctx.beginPath();
-    ctx.moveTo(x, GROUND);
-    ctx.lineTo(x + spacing / 2, GROUND - h);
-    ctx.lineTo(x + spacing, GROUND);
-    ctx.closePath();
-    ctx.fill();
-  }
-}
+document.getElementById("jumpBtn").addEventListener("click", jump);
+document.getElementById("duckBtn").addEventListener("pointerdown", () => ducking = true);
+document.getElementById("duckBtn").addEventListener("pointerup", () => ducking = false);
+canvas.addEventListener("pointerdown", jump);
 
-function drawRabbit(p) {
-  const { x, y, w, h } = p;
-  const ducking = h < 40;
-  const fur = "#e0b07a", dark = "#8a5a2b";
-
-  // Pair (sirf khade/daudte waqt)
-  if (!ducking) {
-    const s = p.onGround ? Math.sin(worldX / 12) * 5 : 0;
-    ctx.strokeStyle = dark;
-    ctx.lineWidth = 4;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(x + w * 0.35, y + h * 0.85);
-    ctx.lineTo(x + w * 0.35 + s, y + h);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(x + w * 0.5, y + h * 0.85);
-    ctx.lineTo(x + w * 0.5 - s, y + h);
-    ctx.stroke();
-    ctx.lineCap = "butt";
-  }
-
-  // Poonch
-  ctx.fillStyle = "#fff";
-  ctx.beginPath();
-  ctx.arc(x + 4, y + h * 0.55, 5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Body
-  ctx.fillStyle = fur;
-  ctx.beginPath();
-  ctx.ellipse(x + w * 0.42, y + h * 0.6, w * 0.4, h * 0.32, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Kaan
-  ctx.beginPath();
-  ctx.ellipse(x + w * 0.72, y + h * 0.1, 4, h * 0.25, -0.15, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(x + w * 0.86, y + h * 0.08, 4, h * 0.25, 0.1, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Sir
-  ctx.beginPath();
-  ctx.arc(x + w * 0.8, y + h * 0.35, h * 0.2, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Aankh aur naak
-  ctx.fillStyle = "#000";
-  ctx.beginPath();
-  ctx.arc(x + w * 0.84, y + h * 0.32, 2.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(x + w * 0.94, y + h * 0.38, 1.5, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function drawRock(o) {
-  ctx.fillStyle = "#7d7d7d";
-  ctx.beginPath();
-  ctx.ellipse(o.x + o.w / 2, o.y + o.h / 2, o.w / 2, o.h / 2, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = "#4a4a4a";
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.fillStyle = "#a9a9a9";
-  ctx.beginPath();
-  ctx.ellipse(o.x + o.w * 0.35, o.y + o.h * 0.35, o.w * 0.15, o.h * 0.12, 0, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function drawBranch(o) {
-  // Jhoolti vines
-  ctx.strokeStyle = "#2e7d32";
-  ctx.lineWidth = 3;
-  for (const vx of [o.x + 15, o.x + 45]) {
-    ctx.beginPath();
-    ctx.moveTo(vx, 0);
-    ctx.lineTo(vx, o.y);
-    ctx.stroke();
-  }
-  // Dal
-  ctx.fillStyle = "#6d4c2b";
-  ctx.fillRect(o.x, o.y, o.w, o.h);
-  // Patte
-  ctx.fillStyle = "#2e7d32";
-  ctx.beginPath();
-  ctx.ellipse(o.x + o.w / 2, o.y - 2, o.w / 2, 6, 0, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function drawCoin(c) {
-  const spin = Math.abs(Math.sin(worldX / 80 + c.x / 30));
-  ctx.save();
-  ctx.translate(c.x, c.y);
-  ctx.scale(0.25 + 0.75 * spin, 1);
-  ctx.beginPath();
-  ctx.arc(0, 0, c.r, 0, Math.PI * 2);
-  ctx.fillStyle = "#f4c20d";
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#b8860b";
-  ctx.stroke();
-  ctx.restore();
-}
-
-function draw() {
-  drawJungle();
-  for (const c of coins) drawCoin(c);
-  drawRabbit(player);
-  for (const o of obstacles) {
-    if (o.type === "rock") drawRock(o);
-    else drawBranch(o);
-  }
-  if (state === "paused") overlay("Paused", "P ya Resume dabao");
-  if (state === "over") overlay("Game Over!", "Restart karo ya Space dabao");
-}
-
-function overlay(title, sub) {
-  ctx.fillStyle = "rgba(0,0,0,0.6)";
-  ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = "#fff";
-  ctx.textAlign = "center";
-  ctx.font = "32px Arial";
-  ctx.fillText(title, W / 2, H / 2);
-  ctx.font = "18px Arial";
-  ctx.fillText(sub, W / 2, H / 2 + 30);
-  ctx.textAlign = "start";
-}
-
-// ====== Game state ======
-function endGame() {
-  state = "over";
-  const finalScore = Math.floor(distScore + coinCount * 5);
-  if (finalScore > best) {
-    best = finalScore;
-    localStorage.setItem("bunnyBest", best);
-  }
-  bestEl.textContent = best;
-  restartBtn.style.display = "inline-block";
-  pauseBtn.disabled = true;
-}
-
-function togglePause() {
-  if (state === "playing") {
-    state = "paused";
-    pauseBtn.textContent = "Resume";
-  } else if (state === "paused") {
-    state = "playing";
-    pauseBtn.textContent = "Pause";
-  }
-}
-
-function loop(now) {
-  const dt = Math.min((now - lastTime) / 1000, 0.05);
-  lastTime = now;
-  if (state === "playing") update(dt);
-  draw();
-  if (state !== "over") rafId = requestAnimationFrame(loop);
-}
-
-// Tap / Space: game over ho to restart, paused ho to resume, warna jump
-function action() {
-  if (state === "over") init();
-  else if (state === "paused") togglePause();
-  else jump();
-}
-
-// ====== Controls ======
-document.addEventListener("keydown", e => {
-  if (["Space", "ArrowUp", "ArrowDown"].includes(e.code)) e.preventDefault();
-  if ((e.code === "Space" || e.code === "ArrowUp") && !e.repeat) action();
-  if (e.code === "ArrowDown") keyDown = true;
-  if ((e.code === "KeyP" || e.code === "Escape") && !e.repeat) togglePause();
-});
-document.addEventListener("keyup", e => {
-  if (e.code === "ArrowDown") keyDown = false;
-});
-
-// Touch swipe: up = jump, down = duck, tap = jump
-let touchStartX = 0, touchStartY = 0;
-canvas.addEventListener("touchstart", e => {
-  e.preventDefault();
-  touchStartX = e.touches[0].clientX;
-  touchStartY = e.touches[0].clientY;
-}, { passive: false });
-
-canvas.addEventListener("touchend", e => {
-  e.preventDefault();
-  const dx = e.changedTouches[0].clientX - touchStartX;
-  const dy = e.changedTouches[0].clientY - touchStartY;
-  if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx)) {
-    if (dy < 0) jump();   // swipe up
-    else duck();          // swipe down
-  } else {
-    action();             // tap
-  }
-}, { passive: false });
-
-// Mouse click (desktop)
-canvas.addEventListener("pointerdown", e => {
-  if (e.pointerType === "mouse") action();
-});
-
-restartBtn.addEventListener("click", init);
-pauseBtn.addEventListener("click", togglePause);
-
-// Tab chhodne par auto-pause
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden && state === "playing") togglePause();
-});
-
-init();
+loop();
 </script>
 </body>
- </html>
+</html>
