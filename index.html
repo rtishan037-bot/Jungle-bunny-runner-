@@ -3,81 +3,483 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Jungle Runner Test</title>
+<title>Jungle Runner</title>
 <style>
-  body { margin: 0; background: #0b1a10; color: #fff; font-family: Arial, sans-serif; text-align: center; }
-  canvas { width: 100%; max-width: 800px; background: #87ceeb; display: block; margin: 0 auto; }
-  button { padding: 14px 24px; font-size: 18px; margin: 10px 6px; border: none; border-radius: 8px; background: #f4c20d; font-weight: bold; }
-  #err { color: #ff6b6b; background: #000; text-align: left; white-space: pre-wrap; font-family: monospace; font-size: 13px; padding: 6px; display: none; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #0b1a10; color: #fff; font-family: Arial, sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 8px; min-height: 100vh; user-select: none; -webkit-user-select: none;
+  }
+  #hud {
+    width: 100%; max-width: 800px; display: flex;
+    justify-content: space-between; margin: 6px 0; font-size: 16px;
+  }
+  canvas {
+    width: 100%; max-width: 800px; height: auto; display: block;
+    border-radius: 8px; touch-action: none; background: #87ceeb;
+  }
+  #controls { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; justify-content: center; }
+  button {
+    padding: 12px 18px; font-size: 16px; border: none; border-radius: 8px;
+    background: #f4c20d; color: #000; font-weight: bold; touch-action: manipulation; cursor: pointer;
+  }
+  #restart { background: #4CAF50; color: #fff; }
+  p.hint { font-size: 13px; color: #aaa; text-align: center; margin: 8px; }
 </style>
 </head>
 <body>
-<h3>Score: <span id="score">0</span></h3>
-<canvas id="game" width="800" height="300"></canvas>
-<div>
-  <button id="jumpBtn">⬆ Jump</button>
-  <button id="duckBtn">⬇ Duck</button>
+<div id="hud">
+  <span>Score: <b id="score">0</b></span>
+  <span>🍒 <b id="fruit">0</b></span>
+  <span>Best: <b id="best">0</b></span>
 </div>
-<div id="err"></div>
+<canvas id="game" width="800" height="400"></canvas>
+<div id="controls">
+  <button id="duckBtn">⬇ Duck</button>
+  <button id="jumpBtn">⬆ Jump</button>
+  <button id="pauseBtn">⏸ Pause</button>
+  <button id="restart" style="display:none">Restart</button>
+</div>
+<p class="hint">Space / ↑ = jump (2 baar) · ↓ = duck · P = pause · Swipe bhi kaam karta hai</p>
 
 <script>
-window.onerror = function (msg, src, line) {
-  const e = document.getElementById("err");
-  e.style.display = "block";
-  e.textContent += "ERROR: " + msg + " (line " + line + ")\n";
-};
-
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
-const scoreEl = document.getElementById("score");
+const W = canvas.width, H = canvas.height;
 
-let y = 220, vy = 0, onGround = true, ducking = false, score = 0;
-let obstacles = [{ x: 800, w: 30, h: 50 }];
+// ====== Settings: yahan change karke game ka feel badlo ======
+const GRAVITY = 1800;      // zyada = jump jaldi neeche aayega
+const JUMP_V = -620;       // zyada = jump unchi hogi
+const MAX_JUMPS = 2;       // 1 = normal, 2 = double jump
+const START_SPEED = 260;   // pixels per second
+const MAX_SPEED = 520;
+
+const scoreEl = document.getElementById("score");
+const fruitEl = document.getElementById("fruit");
+const bestEl = document.getElementById("best");
+const restartBtn = document.getElementById("restart");
+const pauseBtn = document.getElementById("pauseBtn");
+const jumpBtn = document.getElementById("jumpBtn");
+const duckBtn = document.getElementById("duckBtn");
+
+let best = Number(localStorage.getItem("jungleRunnerBest") || 0);
+bestEl.textContent = best;
+
+let player, plats, items, speed, dist, bonus, fruitCount;
+let state = "playing";     // "playing" | "paused" | "over"
+let duckHeld = false, duckTimer = 0;
+let time = 0, lastT = 0, rafId = null;
+let touchX = 0, touchY = 0;
+
+function wrap(v, m) { return ((v % m) + m) % m; }
+
+function init() {
+  cancelAnimationFrame(rafId);
+  player = { x: 120, y: 252, w: 34, h: 48, vy: 0, jumps: 0, onGround: true };
+  plats = [{ x: 0, y: 300, w: 500 }];
+  items = [];
+  while (plats[plats.length - 1].x < W + 200) addPlatform();
+  speed = START_SPEED;
+  dist = 0; bonus = 0; fruitCount = 0;
+  duckTimer = 0; time = 0;
+  state = "playing";
+  restartBtn.style.display = "none";
+  pauseBtn.textContent = "⏸ Pause";
+  pauseBtn.disabled = false;
+  updateHUD();
+  lastT = performance.now();
+  rafId = requestAnimationFrame(loop);
+}
+
+// Naya platform, gap aur us par kuch items (fruit / spike / bird)
+function addPlatform() {
+  const last = plats[plats.length - 1];
+  const gap = 60 + Math.random() * 70;
+  const y = Math.max(160, Math.min(320, last.y + (Math.random() - 0.5) * 110));
+  const w = 150 + Math.random() * 250;
+  const x = last.x + last.w + gap;
+  plats.push({ x, y, w });
+
+  const r = Math.random();
+  if (r < 0.25) {
+    items.push({ type: "spike", x: x + w * 0.5, y: y - 22, w: 24, h: 22 });
+  } else if (r < 0.42) {
+    // Ye pakshi jhuk kar nikalne par hi bachata hai
+    items.push({ type: "bird", x: x + w * 0.5, y: y - 40, w: 34, h: 14 });
+  }
+  if (Math.random() < 0.7) {
+    const fy = y - (60 + Math.random() * 30);
+    for (let i = 0; i < 3; i++) {
+      items.push({ type: Math.random() < 0.3 ? "cherry" : "pine", x: x + 30 + i * 40, y: fy, w: 22, h: 22 });
+    }
+  }
+}
+
+function updateHUD() {
+  scoreEl.textContent = Math.floor(dist / 20) + bonus;
+  fruitEl.textContent = fruitCount;
+}
+
+function overlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
 
 function jump() {
-  if (onGround) { vy = -14; onGround = false; }
+  if (state !== "playing") return;
+  if (player.jumps < MAX_JUMPS) {
+    player.vy = JUMP_V;
+    player.jumps++;
+    player.onGround = false;
+    duckTimer = 0;
+    duckHeld = false;
+  }
 }
 
-function loop() {
-  // Physics
-  vy += 0.8;
-  y += vy;
-  if (y >= 220) { y = 220; vy = 0; onGround = true; }
+function duck() {
+  if (state !== "playing") return;
+  duckTimer = 0.6;
+}
 
-  // Obstacles
-  for (const o of obstacles) o.x -= 5;
-  if (obstacles[0].x < -40) {
-    obstacles.shift();
-    obstacles.push({ x: 800 + Math.random() * 300, w: 30, h: 50 });
+function update(dt) {
+  time += dt;
+  speed = Math.min(MAX_SPEED, speed + 3 * dt);
+  const move = speed * dt;
+  dist += move;
+
+  // Duniya left ki taraf khisakti hai
+  for (const p of plats) p.x -= move;
+  for (const it of items) it.x -= move;
+
+  // Duck
+  if (duckTimer > 0) duckTimer -= dt;
+  const wantDuck = duckHeld || duckTimer > 0;
+  if (player.onGround) {
+    const feet = player.y + player.h;
+    player.h = wantDuck ? 24 : 48;
+    player.y = feet - player.h;
   }
 
-  // Collision
-  const o = obstacles[0];
-  if (o.x < 110 && o.x + o.w > 70 && y + 40 > 300 - o.h) {
-    score = 0;
-  } else {
-    score++;
-  }
-  scoreEl.textContent = Math.floor(score / 10);
+  // Physics (hawa mein duck = jaldi neeche)
+  const g = GRAVITY * (wantDuck && !player.onGround ? 1.6 : 1);
+  player.vy += g * dt;
+  const prevFeet = player.y + player.h;
+  player.y += player.vy * dt;
+  const feet = player.y + player.h;
 
-  // Draw
-  ctx.clearRect(0, 0, 800, 300);
-  ctx.fillStyle = "#3a7d2c";
-  ctx.fillRect(0, 260, 800, 40);
-  ctx.fillStyle = "#c0392b";
-  ctx.fillRect(70, y, 40, ducking ? 20 : 40);
+  player.onGround = false;
+  if (player.vy >= 0) {
+    for (const p of plats) {
+      if (player.x + player.w > p.x && player.x < p.x + p.w &&
+          prevFeet <= p.y + 3 && feet >= p.y) {
+        player.y = p.y - player.h;
+        player.vy = 0;
+        player.onGround = true;
+        player.jumps = 0;
+        break;
+      }
+    }
+  }
+  // Platform se girne par bhi ek jump bachi rahe
+  if (!player.onGround && player.jumps === 0) player.jumps = 1;
+
+  // Neeche gire to game over
+  if (player.y > H + 60) { endGame(); return; }
+
+  // Purane platforms hatao, naye banao
+  plats = plats.filter(p => p.x + p.w > -50);
+  while (plats[plats.length - 1].x < W + 200) addPlatform();
+  items = items.filter(it => it.x + it.w > -40);
+
+  // Collision aur collect
+  const pbox = { x: player.x + 6, y: player.y + 4, w: player.w - 12, h: player.h - 8 };
+  for (const it of items) {
+    if (it.taken) continue;
+    if (overlap(pbox, it)) {
+      if (it.type === "spike" || it.type === "bird") { endGame(); return; }
+      it.taken = true;
+      fruitCount++;
+      bonus += it.type === "pine" ? 10 : 5;
+    }
+  }
+  items = items.filter(it => !it.taken);
+
+  updateHUD();
+}
+
+// ====== Drawing ======
+function drawBackground() {
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, "#5fc3f0");
+  sky.addColorStop(1, "#d6f5ff");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  // Badal (dheere chalte hain)
+  for (let i = 0; i < 4; i++) {
+    const cx = wrap(i * 240 - dist * 0.15, W + 200) - 100;
+    drawCloud(cx, 60 + (i % 2) * 50);
+  }
+
+  // Door ki pahadiyan (parallax)
+  ctx.fillStyle = "#3c8d4a";
+  for (let i = 0; i < 4; i++) {
+    const cx = wrap(i * 300 - dist * 0.3, W + 300) - 150;
+    ctx.beginPath();
+    ctx.ellipse(cx, H - 40, 170, 110, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawCloud(cx, cy) {
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+  ctx.arc(cx + 25, cy - 8, 28, 0, Math.PI * 2);
+  ctx.arc(cx + 50, cy, 22, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawPlatform(p) {
+  // Pathar ka body
+  ctx.fillStyle = "#6b8fa3";
+  ctx.fillRect(p.x, p.y + 14, p.w, H - p.y - 14);
+  ctx.fillStyle = "#557a8e";
+  for (let x = p.x + 10; x < p.x + p.w; x += 50) {
+    ctx.fillRect(x, p.y + 30, 20, 6);
+  }
+  // Ghaas wali upar ki parat
+  ctx.fillStyle = "#7ccf3a";
+  ctx.fillRect(p.x, p.y, p.w, 14);
+  ctx.fillStyle = "#5aa02a";
+  ctx.fillRect(p.x, p.y + 10, p.w, 4);
+}
+
+function drawPine(it) {
+  const cx = it.x + 11, cy = it.y + 11;
+  ctx.fillStyle = "#f4c20d";
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, 9, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#3a9d23";
+  ctx.beginPath();
+  ctx.moveTo(cx - 6, cy - 10);
+  ctx.lineTo(cx - 3, cy - 22);
+  ctx.lineTo(cx, cy - 12);
+  ctx.lineTo(cx + 3, cy - 22);
+  ctx.lineTo(cx + 6, cy - 10);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawCherry(it) {
+  const cx = it.x + 11, cy = it.y + 11;
+  ctx.strokeStyle = "#2e7d32";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - 6, cy + 2); ctx.lineTo(cx, cy - 10);
+  ctx.moveTo(cx + 6, cy + 4); ctx.lineTo(cx, cy - 10);
+  ctx.stroke();
+  ctx.fillStyle = "#d7263d";
+  ctx.beginPath();
+  ctx.arc(cx - 6, cy + 6, 6, 0, Math.PI * 2);
+  ctx.arc(cx + 6, cy + 8, 6, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawSpike(it) {
   ctx.fillStyle = "#6b7d2f";
-  for (const ob of obstacles) ctx.fillRect(ob.x, 300 - ob.h, ob.w, ob.h);
-
-  requestAnimationFrame(loop);
+  ctx.beginPath();
+  ctx.moveTo(it.x, it.y + it.h);
+  ctx.lineTo(it.x + it.w / 2, it.y);
+  ctx.lineTo(it.x + it.w, it.y + it.h);
+  ctx.closePath();
+  ctx.fill();
 }
 
-document.getElementById("jumpBtn").addEventListener("click", jump);
-document.getElementById("duckBtn").addEventListener("pointerdown", () => ducking = true);
-document.getElementById("duckBtn").addEventListener("pointerup", () => ducking = false);
-canvas.addEventListener("pointerdown", jump);
+function drawBird(it) {
+  const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+  const flap = Math.sin(time * 14) * 8;
+  ctx.fillStyle = "#34495e";
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, it.w / 2, it.h / 2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#2c3e50";
+  ctx.beginPath();
+  ctx.moveTo(cx - 4, cy);
+  ctx.lineTo(cx - 10, cy - 10 + flap);
+  ctx.lineTo(cx + 2, cy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.arc(cx + 8, cy - 2, 2, 0, Math.PI * 2);
+  ctx.fill();
+}
 
-loop();
+function drawPlayer(p) {
+  const cx = p.x + p.w / 2;
+  const ducking = p.h < 48;
+  const sway = Math.sin(time * 10) * 2;
+
+  // Pair (sirf daudte waqt)
+  if (!ducking) {
+    const s = p.onGround ? Math.sin(time * 18) * 6 : 0;
+    ctx.strokeStyle = "#c98a4b";
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(cx - 4, p.y + p.h - 14);
+    ctx.lineTo(cx - 4 + s, p.y + p.h);
+    ctx.moveTo(cx + 4, p.y + p.h - 14);
+    ctx.lineTo(cx + 4 - s, p.y + p.h);
+    ctx.stroke();
+    ctx.lineCap = "butt";
+  }
+
+  // Ponytail (peeche lehrati hui)
+  ctx.fillStyle = "#5a2d0c";
+  ctx.beginPath();
+  ctx.ellipse(p.x - 2 + sway, p.y + p.h * 0.25, 5, 10, 0.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Kapde (laal)
+  ctx.fillStyle = "#c0392b";
+  ctx.fillRect(p.x + 6, p.y + p.h * 0.45, p.w - 12, p.h * 0.3);
+
+  // Chehra
+  ctx.fillStyle = "#f1c27d";
+  ctx.beginPath();
+  ctx.arc(cx, p.y + p.h * 0.22, ducking ? 9 : 10, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Baal
+  ctx.fillStyle = "#5a2d0c";
+  ctx.beginPath();
+  ctx.arc(cx, p.y + p.h * 0.2, 11, Math.PI, 0);
+  ctx.fill();
+
+  // Aankh
+  ctx.fillStyle = "#000";
+  ctx.beginPath();
+  ctx.arc(cx + 3, p.y + p.h * 0.22, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawOverlay(title, sub) {
+  ctx.fillStyle = "rgba(0,0,0,0.6)";
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#fff";
+  ctx.textAlign = "center";
+  ctx.font = "32px Arial";
+  ctx.fillText(title, W / 2, H / 2);
+  ctx.font = "18px Arial";
+  ctx.fillText(sub, W / 2, H / 2 + 30);
+  ctx.textAlign = "start";
+}
+
+function draw() {
+  drawBackground();
+  for (const p of plats) drawPlatform(p);
+  for (const it of items) {
+    if (it.type === "pine") drawPine(it);
+    else if (it.type === "cherry") drawCherry(it);
+    else if (it.type === "spike") drawSpike(it);
+    else if (it.type === "bird") drawBird(it);
+  }
+  drawPlayer(player);
+  if (state === "paused") drawOverlay("Paused", "P ya Resume dabao");
+  if (state === "over") drawOverlay("Game Over!", "Restart karo ya Space dabao");
+}
+
+// ====== Game state ======
+function endGame() {
+  state = "over";
+  const finalScore = Math.floor(dist / 20) + bonus;
+  if (finalScore > best) {
+    best = finalScore;
+    localStorage.setItem("jungleRunnerBest", best);
+  }
+  bestEl.textContent = best;
+  restartBtn.style.display = "inline-block";
+  pauseBtn.disabled = true;
+}
+
+function togglePause() {
+  if (state === "playing") {
+    state = "paused";
+    pauseBtn.textContent = "▶ Resume";
+  } else if (state === "paused") {
+    state = "playing";
+    pauseBtn.textContent = "⏸ Pause";
+  }
+}
+
+function loop(now) {
+  const dt = Math.min((now - lastT) / 1000, 0.05);
+  lastT = now;
+  if (state === "playing") update(dt);
+  draw();
+  if (state !== "over") rafId = requestAnimationFrame(loop);
+}
+
+// Space/tap: game over ho to restart, paused ho to resume, warna jump
+function action() {
+  if (state === "over") init();
+  else if (state === "paused") togglePause();
+  else jump();
+}
+
+// ====== Controls ======
+document.addEventListener("keydown", e => {
+  if (["Space", "ArrowUp", "ArrowDown"].includes(e.code)) e.preventDefault();
+  if ((e.code === "Space" || e.code === "ArrowUp") && !e.repeat) action();
+  if (e.code === "ArrowDown") duckHeld = true;
+  if (e.code === "KeyP" && !e.repeat) togglePause();
+});
+document.addEventListener("keyup", e => {
+  if (e.code === "ArrowDown") duckHeld = false;
+});
+
+// Swipe: up = jump, down = duck, tap = jump
+canvas.addEventListener("touchstart", e => {
+  e.preventDefault();
+  touchX = e.touches[0].clientX;
+  touchY = e.touches[0].clientY;
+}, { passive: false });
+
+canvas.addEventListener("touchend", e => {
+  e.preventDefault();
+  const dx = e.changedTouches[0].clientX - touchX;
+  const dy = e.changedTouches[0].clientY - touchY;
+  if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx)) {
+    if (dy < 0) jump();
+    else duck();
+  } else {
+    action();
+  }
+}, { passive: false });
+
+// Mouse click (PC)
+canvas.addEventListener("pointerdown", e => {
+  if (e.pointerType === "mouse") action();
+});
+
+// Buttons
+jumpBtn.addEventListener("pointerdown", e => { e.preventDefault(); action(); });
+duckBtn.addEventListener("pointerdown", e => { e.preventDefault(); duckHeld = true; });
+duckBtn.addEventListener("pointerup", () => { duckHeld = false; });
+duckBtn.addEventListener("pointerleave", () => { duckHeld = false; });
+duckBtn.addEventListener("pointercancel", () => { duckHeld = false; });
+pauseBtn.addEventListener("click", togglePause);
+restartBtn.addEventListener("click", init);
+
+// Tab chhodne par auto-pause
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && state === "playing") togglePause();
+});
+
+init();
 </script>
 </body>
-</html>
+  </html>
