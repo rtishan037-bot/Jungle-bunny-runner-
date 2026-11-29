@@ -3,17 +3,17 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Jungle Runner Test 2</title>
+<title>Jungle Runner Test 3</title>
 <style>
   body { margin: 0; background: #0b1a10; color: #fff; font-family: Arial, sans-serif; text-align: center; }
-  canvas { width: 100%; background: #87ceeb; display: block; margin: 0 auto; }
+  canvas { width: 100vw; height: auto; background: #87ceeb; display: block; }
   button { padding: 14px 20px; font-size: 18px; margin: 8px 6px; border: none; border-radius: 8px; background: #f4c20d; font-weight: bold; }
   #err { color: #ff6b6b; background: #000; text-align: left; white-space: pre-wrap; font-family: monospace; font-size: 13px; padding: 6px; display: none; }
 </style>
 </head>
 <body>
 <h3>Score: <span id="score">0</span> | Best: <span id="best">0</span></h3>
-<canvas id="game" width="800" height="300"></canvas>
+<canvas id="game" width="800" height="450"></canvas>
 <div>
   <button id="jumpBtn">⬆ Jump</button>
   <button id="duckBtn">⬇ Duck</button>
@@ -30,7 +30,7 @@ window.onerror = function (m, s, l) {
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
-const W = 800, H = 300, GROUND = 260;
+const W = 800, H = 450, GROUND = 400;
 const scoreEl = document.getElementById("score");
 const bestEl = document.getElementById("best");
 const restartBtn = document.getElementById("restartBtn");
@@ -40,20 +40,19 @@ const duckBtn = document.getElementById("duckBtn");
 let best = Number(localStorage.getItem("testBest") || 0);
 bestEl.textContent = best;
 
-let player, obstacles, speed, dist, state, ducking, lastT, rafId;
+let player, obstacles, speed, dist, state, ducking, rafId;
 
 function init() {
   cancelAnimationFrame(rafId);
-  player = { x: 70, y: GROUND - 40, w: 40, h: 40, vy: 0, onGround: true };
+  player = { x: 70, y: GROUND - 50, w: 50, h: 50, vy: 0, onGround: true };
   obstacles = [];
-  for (let i = 0; i < 3; i++) spawn(W + i * 250);
-  speed = 5;
+  for (let i = 0; i < 3; i++) spawn(W + i * 300);
+  speed = 6;
   dist = 0;
   ducking = false;
   state = "playing";
   restartBtn.style.display = "none";
   scoreEl.textContent = 0;
-  lastT = performance.now();
   rafId = requestAnimationFrame(loop);
 }
 
@@ -61,16 +60,16 @@ function init() {
 // Rock: jump karke paar karna hai
 function spawn(x) {
   if (Math.random() < 0.3) {
-    obstacles.push({ type: "bird", x, y: 205, w: 34, h: 22 });
+    obstacles.push({ type: "bird", x, y: 300, w: 45, h: 28 });
   } else {
-    const h = 40 + Math.random() * 20;
-    obstacles.push({ type: "rock", x, y: GROUND - h, w: 30, h });
+    const h = 50 + Math.random() * 30;
+    obstacles.push({ type: "rock", x, y: GROUND - h, w: 40, h });
   }
 }
 
 function jump() {
   if (state === "playing" && player.onGround) {
-    player.vy = -14;
+    player.vy = -18;
     player.onGround = false;
     ducking = false;
   }
@@ -78,12 +77,12 @@ function jump() {
 
 function update() {
   dist += speed;
-  speed = Math.min(10, speed + 0.001);
+  speed = Math.min(12, speed + 0.002);
 
   // Player physics
-  player.h = ducking && player.onGround ? 20 : 40;
+  player.h = ducking && player.onGround ? 25 : 50;
   if (player.onGround) player.y = GROUND - player.h;
-  player.vy += 0.8;
+  player.vy += 1.0;
   player.y += player.vy;
   if (player.y + player.h >= GROUND) {
     player.y = GROUND - player.h;
@@ -97,10 +96,10 @@ function update() {
   for (const o of obstacles) o.x -= speed;
   obstacles = obstacles.filter(o => o.x + o.w > 0);
   const maxX = obstacles.length ? Math.max(...obstacles.map(o => o.x)) : 0;
-  if (obstacles.length === 0 || maxX < W - 200) spawn(W + Math.random() * 100);
+  if (obstacles.length === 0 || maxX < W - 250) spawn(W + Math.random() * 100);
 
   // Collision
-  const p = { x: player.x + 6, y: player.y + 3, w: player.w - 12, h: player.h - 6 };
+  const p = { x: player.x + 8, y: player.y + 4, w: player.w - 16, h: player.h - 8 };
   for (const o of obstacles) {
     if (p.x < o.x + o.w && p.x + p.w > o.x && p.y < o.y + o.h && p.y + p.h > o.y) {
       gameOver();
@@ -129,7 +128,7 @@ function draw() {
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = "#fff";
     ctx.textAlign = "center";
-    ctx.font = "32px Arial";
+    ctx.font = "40px Arial";
     ctx.fillText("Game Over!", W / 2, H / 2);
     ctx.textAlign = "start";
   }
@@ -182,4 +181,4 @@ document.addEventListener("keyup", e => {
 init();
 </script>
 </body>
- </html>
+                </html>
